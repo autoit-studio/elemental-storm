@@ -1,0 +1,390 @@
+
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>元素風暴 ELEMENTAL STORM</title>
+    <meta name="description" content="十一招元素技能的瀏覽器打靶遊戲，純 WebGL、特效全部由程式生成。" />
+    <style>
+        :root { --primary:#8e44ad; --primary-dark:#6c3483; --bg:#eceff1; --card:#fff; --text:#2c3e50; --muted:#7f8c8d; --border:#cfd8dc; --danger:#dc3545; --success:#28a745; }
+        * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+        body { margin:0; padding:16px; background:var(--bg); font-family:"Microsoft JhengHei",sans-serif; color:var(--text); font-size:14px; }
+        .container { max-width:1180px; margin:0 auto; }
+        .header-bar { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; background:var(--card); padding:14px 18px; border-radius:12px; box-shadow:0 2px 8px rgba(0,0,0,.06); border-left:6px solid var(--primary); margin-bottom:14px; }
+        .header-bar h2 { margin:0; font-size:1.35em; }
+        .nav-btn { text-decoration:none; color:#fff; padding:7px 14px; border-radius:6px; font-size:.92em; border:none; cursor:pointer; font-weight:bold; display:inline-block; }
+        .btn-home { background:#607d8b; } .btn-logout { background:var(--danger); } .btn-2d { background:#e67e22; }
+        .layout { display:flex; gap:18px; align-items:flex-start; flex-wrap:wrap; }
+        .game-col { flex:1 1 auto; min-width:0; }
+        .rank-col { flex:0 0 340px; max-width:100%; }
+        .card { background:var(--card); border-radius:12px; box-shadow:0 2px 8px rgba(0,0,0,.05); padding:16px; margin-bottom:16px; }
+        .card h3 { margin:0 0 12px; font-size:1.05em; color:var(--primary-dark); }
+        .status-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+        .stat { display:flex; align-items:center; gap:6px; background:#2c3e50; color:#fff; padding:6px 12px; border-radius:8px; font-weight:bold; font-variant-numeric:tabular-nums; font-size:1.05em; min-width:82px; justify-content:center; }
+        .stat.score { background:var(--primary); }
+        .stat.combo { background:#c0392b; }
+        .combo-best { font-size:.78em; opacity:.8; font-weight:normal; margin-left:2px; }
+        .btn-start { margin-left:auto; background:var(--success); color:#fff; border:none; padding:10px 20px; border-radius:8px; cursor:pointer; font-weight:bold; font-size:1em; }
+        .btn-start:disabled { background:#b0bec5; cursor:default; }
+
+        /* 3D 舞台：畫布、HTML overlay（血條／傷害數字）、提示都疊在同一個盒子裡 */
+        .stage { position:relative; width:100%; aspect-ratio:16 / 9; max-height:64vh; min-height:280px; border-radius:10px; overflow:hidden; background:#0d1218; }
+        @supports not (aspect-ratio: 16 / 9) { .stage { height:56vh; } }
+        .stage canvas { position:absolute; top:0; left:0; right:0; bottom:0; width:100%; height:100%; display:block; touch-action:none; cursor:crosshair; }
+        .stage-overlay { position:absolute; top:0; left:0; right:0; bottom:0; pointer-events:none; overflow:hidden; }
+        .target-hp { position:absolute; top:0; left:0; width:86px; height:9px; border-radius:5px; background:rgba(0,0,0,.55); border:1px solid rgba(255,255,255,.4); overflow:hidden; will-change:transform; }
+        .target-hp i { display:block; height:100%; width:100%; background:#4caf50; }
+        .dmg-text { position:absolute; top:0; left:0; font-weight:bold; font-size:1.15em; color:#ffe082; text-shadow:0 1px 4px rgba(0,0,0,.95); white-space:nowrap; will-change:transform; }
+        .notice { position:absolute; left:50%; bottom:14px; transform:translateX(-50%); background:rgba(0,0,0,.74); color:#fff; padding:7px 16px; border-radius:16px; font-size:.92em; opacity:0; transition:opacity .18s; }
+        .notice.show { opacity:1; }
+
+        /* 技能列 */
+        /* 十一招：桌機一列 6 顆（6+5）、手機一列 4 顆（4+4+3）。
+           basis 用 calc 精準算，flex-grow 設 0 → 最後一列不會被拉寬，
+           配合 justify-content:center 會置中，看起來像刻意排的而不是溢出來的。 */
+        .skill-bar { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; justify-content:center; }
+        .skill-btn { position:relative; overflow:hidden; flex:0 1 calc((100% - 40px) / 6); min-width:0; border:2px solid var(--accent); background:#1c2430; color:#fff; border-radius:10px; padding:8px 6px 7px; cursor:pointer; font-family:inherit; line-height:1.35; }
+        .skill-btn.active { background:#2f3d52; box-shadow:0 0 10px var(--accent); }
+        .skill-key { display:block; font-size:.74em; opacity:.7; }
+        .skill-name { display:block; font-weight:bold; font-size:.95em; color:var(--accent-text, var(--accent)); }
+        .skill-cd { position:absolute; left:0; right:0; bottom:0; height:0; background:rgba(0,0,0,.6); pointer-events:none; }
+
+        .result { display:none; margin-top:12px; padding:12px 14px; border-radius:8px; font-weight:bold; text-align:center; font-size:1.02em; line-height:1.7; }
+        .result.show { display:block; background:#f4ecf7; color:#5b2c6f; border-left:4px solid var(--primary); }
+        .result .sub { display:block; font-weight:normal; font-size:.9em; color:var(--muted); margin-top:4px; }
+        .hint { color:var(--muted); font-size:.86em; line-height:1.75; margin-top:10px; }
+        .credit { color:#95a5a6; font-size:.78em; line-height:1.7; margin-top:10px; }
+        .credit a { color:#95a5a6; }
+        .fallback { display:none; padding:22px; border-radius:10px; background:#fff3cd; color:#7a5b00; line-height:1.9; text-align:center; }
+        .fallback.show { display:block; }
+
+        table.rank { width:100%; border-collapse:collapse; }
+        table.rank th, table.rank td { border-bottom:1px solid var(--border); padding:7px 6px; text-align:center; font-size:.9em; }
+        table.rank th { color:var(--muted); font-size:.82em; }
+        table.rank td.name { text-align:left; }
+        table.rank tr.me { background:#f4ecf7; font-weight:bold; }
+        .rank-medal { font-size:1.05em; }
+        .rank-empty { text-align:center; color:#999; padding:22px; font-size:.9em; }
+        .rank-score { font-variant-numeric:tabular-nums; font-weight:bold; color:var(--primary-dark); }
+        .rank-sub { display:block; color:#95a5a6; font-size:.82em; margin-top:2px; }
+        @media(max-width:900px) { .rank-col { flex:1 1 100%; } }
+        @media(max-width:768px) {
+            body { padding:10px; }
+            .header-bar h2 { font-size:1.1em; }
+            .stat { min-width:70px; font-size:.95em; padding:5px 9px; }
+            /* 十一招：手機改一列 4 顆（4+4+3）。500px 寬時每顆 119px，
+               三個字的技能名不會換行，也不會產生水平溢出。 */
+            .skill-btn { flex:0 1 calc((100% - 24px) / 4); padding:7px 4px 6px; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header-bar">
+            <h2>🔥 元素風暴 <span style="font-size:.5em; background:var(--primary); color:#fff; padding:4px 8px; border-radius:12px; letter-spacing:.08em;">ELEMENTAL STORM</span></h2>
+            <div>
+                <a href="https://github.com/autoit-studio/elemental-storm" target="_blank" rel="noopener" class="nav-btn btn-home">原始碼</a>
+            </div>
+        </div>
+
+        <div class="layout">
+            <div class="game-col">
+                <div class="card">
+                    <div class="status-bar">
+                        <div class="stat score" title="本局分數">💥 <span id="hudScore">0</span></div>
+                        <div class="stat" title="剩餘秒數">⏱ <span id="hudTime">60</span></div>
+                        <div class="stat combo" title="目前連擊／本局最高連擊">🔥 <span id="hudCombo">0</span><span class="combo-best">／最高 <span id="hudMaxCombo">0</span></span></div>
+                        <div class="stat" title="擊破數量">💀 <span id="hudKills">0</span></div>
+                        <div class="stat" title="目前關卡">📈 <span id="hudLevel">1</span></div>
+                        <input type="text" id="playerName" maxlength="12" placeholder="你的暱稱" title="上榜用的暱稱，只存在你自己的瀏覽器"
+                               style="flex:0 1 130px; min-width:100px; padding:7px 10px; border:1px solid var(--border); border-radius:8px; font-size:.95em;" />
+                        <button type="button" id="btnStart" class="btn-start">開始挑戰</button>
+                    </div>
+
+                    <div id="fallback" class="fallback">
+                        你的瀏覽器或電腦不支援 3D 模式（需要 WebGL2）。<br />
+                        建議改用較新版本的 Chrome、Edge 或 Firefox，手機請更新到較新的系統版本。
+                    </div>
+
+                    <div id="stage" class="stage">
+                        <canvas id="viewport"></canvas>
+                        <div id="overlay" class="stage-overlay"></div>
+                        <div id="notice" class="notice"></div>
+                    </div>
+
+                    <div id="skillBar" class="skill-bar"></div>
+
+                    <div id="result" class="result"></div>
+
+                    <div id="hint" class="hint">
+                        用鍵盤 <strong>1～9、0、Q</strong> 或下方按鈕切換技能，<strong>滑鼠點地面</strong>（手機直接用手指點）就把技能放出去；按住<strong>右鍵拖曳</strong>可以轉視角，滾輪縮放。<br />
+                        命中即得分，連擊愈高傷害倍率愈高（最高 3 倍）；超過 1.5 秒沒打中就歸零。打爆一個靶加 200 分、關卡 +1，接著出現的靶更硬也跑得更快。<br />
+                        一局 60 秒，結束後輸入暱稱就能登上排行榜。
+                    </div>
+
+                    <div class="credit">
+                        3D 特效改作自開源專案
+                        
+                        <a href="elemental-storm/lib/elemental/licenses.txt" target="_blank" rel="noopener">LinearAbiltyCastingThreeJS（MIT）</a>
+                    </div>
+                </div>
+            </div>
+
+            <div class="rank-col">
+                <div class="card">
+                    <h3>🏆 世界排行榜</h3>
+                    <div id="rankBody"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 啟動看門狗：type="module" 若整支沒跑起來（bundle 抓不到、或舊瀏覽器解析不了
+        // bundle 裡的新語法），畫面會停在一片黑的舞台上。這裡先掛一個計時器，
+        // 模組一開始執行就會呼叫 __sr3dBoot() 解除；25 秒還沒解除就顯示 2D 版導引。
+        //
+        // 25 秒是留給慢速行動網路下載 1.1 MB 的 bundle（原本 15 秒實測太短：
+        // 1.1 MB ÷ 慢速 4G 常常要 18 秒以上）。而且**看門狗必須可恢復**——
+        // 先觸發、模組晚一點才載完的話，__sr3dBoot() 會把被藏起來的元素全部還原，
+        // 不然玩家會永遠停在「無法在此裝置遊玩」的畫面上。
+        window.__sr3dBooted = false;
+        window.__sr3dWatchdogFired = false;
+        window.__sr3dWatchdogTimer = 0;
+
+        window.__sr3dBoot = function () {
+            window.__sr3dBooted = true;
+            // ① 還沒觸發：把計時器拆掉，之後不會再誤觸發
+            if (window.__sr3dWatchdogTimer) {
+                window.clearTimeout(window.__sr3dWatchdogTimer);
+                window.__sr3dWatchdogTimer = 0;
+            }
+            // ② 已經觸發過：把畫面還原成可以遊玩的樣子
+            if (!window.__sr3dWatchdogFired) { return; }
+            window.__sr3dWatchdogFired = false;
+            var ids = ['stage', 'skillBar', 'hint'];
+            for (var i = 0; i < ids.length; i++) {
+                var el = document.getElementById(ids[i]);
+                if (el) { el.style.display = ''; }
+            }
+            var fb = document.getElementById('fallback');
+            if (fb) { fb.className = 'fallback'; }
+            var btn = document.getElementById('btnStart');
+            if (btn) { btn.disabled = false; btn.textContent = '開始挑戰'; }
+        };
+
+        window.__sr3dWatchdogTimer = window.setTimeout(function () {
+            window.__sr3dWatchdogTimer = 0;
+            if (window.__sr3dBooted) { return; }
+            window.__sr3dWatchdogFired = true;
+            var ids = ['stage', 'skillBar', 'hint'];
+            for (var i = 0; i < ids.length; i++) {
+                var el = document.getElementById(ids[i]);
+                if (el) { el.style.display = 'none'; }
+            }
+            var fb = document.getElementById('fallback');
+            if (fb) { fb.className = 'fallback show'; }
+            var btn = document.getElementById('btnStart');
+            if (btn) { btn.disabled = true; btn.textContent = '無法在此裝置遊玩'; }
+        }, 25000);
+    </script>
+
+    <script type="module">
+        import { isWebGL2Supported, createGame } from './elemental-storm/js/stress_relief_3d_game.js';
+
+        (function () {
+            'use strict';
+
+            // 模組確實跑起來了，解除看門狗
+            window.__sr3dBoot();
+
+            var elResult = document.getElementById('result');
+            var elRank = document.getElementById('rankBody');
+            var btnStart = document.getElementById('btnStart');
+            var roundToken = 0;
+
+            // 不支援 3D（或建立失敗）時的畫面：收掉舞台、技能列與 3D 操作說明，只留 2D 版導引
+            function showFallback() {
+                document.getElementById('stage').style.display = 'none';
+                document.getElementById('skillBar').style.display = 'none';
+                document.getElementById('hint').style.display = 'none';
+                document.getElementById('fallback').className = 'fallback show';
+                btnStart.disabled = true;
+                btnStart.textContent = '無法在此裝置遊玩';
+            }
+
+            /* ===================== WebGL2 能力偵測 ===================== */
+            if (!isWebGL2Supported()) {
+                showFallback();
+                loadRank();
+                return;
+            }
+
+            /* ===================== 建立遊戲 ===================== */
+            var game;
+            try {
+                game = createGame({
+                    canvas: document.getElementById('viewport'),
+                    stage: document.getElementById('stage'),
+                    overlay: document.getElementById('overlay'),
+                    skillBar: document.getElementById('skillBar'),
+                    notice: document.getElementById('notice'),
+                    hud: {
+                        score: document.getElementById('hudScore'),
+                        time: document.getElementById('hudTime'),
+                        combo: document.getElementById('hudCombo'),
+                        maxCombo: document.getElementById('hudMaxCombo'),
+                        kills: document.getElementById('hudKills'),
+                        level: document.getElementById('hudLevel')
+                    },
+                    onFinish: function (result) { finishRound(result); },
+                    onStateChange: function (state) {
+                        if (state === 'play') { btnStart.disabled = true; btnStart.textContent = '進行中…'; }
+                    }
+                });
+            } catch (err) {
+                // 建立失敗（驅動程式問題、context 建不起來等）一律退回 2D 導引，不讓畫面白掉
+                showFallback();
+                loadRank();
+                return;
+            }
+
+            btnStart.addEventListener('click', function () {
+                roundToken = roundToken + 1;
+                elResult.className = 'result';
+                game.start();
+            }, false);
+
+            /* ===================== 一局結束 ===================== */
+            function finishRound(result) {
+                btnStart.textContent = '再玩一局';
+                btnStart.disabled = true;   // 送出期間保持 disabled，回應到達（成功或失敗）才恢復
+                showResult(result, '成績上傳中…');
+                submitScore(result);
+            }
+
+            // 一律吃參數，不讀遊戲的即時狀態（下一局會把數字歸零）
+            function showResult(result, tail) {
+                elResult.className = 'result show';
+                elResult.innerHTML = '🔥 本局結束：總分 <span style="color:#8e44ad">' + result.score + '</span> 分' +
+                    '（擊破 ' + result.kills + ' 個 · 最高連擊 ' + result.combo + '）' +
+                    '<span class="sub">' + escapeHtml(tail) + '</span>';
+            }
+
+            /* ===================== 送出成績 ===================== */
+            function submitScore(result) {
+                var token = roundToken;
+                // 回應回來時若玩家已經開了新的一局，整包丟棄：不覆寫畫面、也不重抓排行榜
+                function stale() { return token !== roundToken; }
+
+                var released = false;
+                function releaseButton() {
+                    if (released || stale()) { return; }
+                    released = true;
+                    btnStart.disabled = false;
+                }
+                // 逾時保護：請求一直沒回來時 15 秒後放玩家開新局
+                var guardTimer = window.setTimeout(function () {
+                    if (stale()) { return; }
+                    releaseButton();
+                    showResult(result, '成績上傳逾時，可以先開新的一局。');
+                }, 15000);
+
+                fetch('elemental-storm/api.php?act=submit', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+                    body: JSON.stringify({ name: playerName(), score: result.score, combo: result.combo, kills: result.kills })
+                }).then(function (r) { return r.json(); }).then(function (j) {
+                    window.clearTimeout(guardTimer);
+                    if (stale()) { return; }
+                    releaseButton();
+                    if (j && j.ok) {
+                        var msg = '成績已登錄。';
+                        if (j.rank && j.rank > 0) { msg += ' 目前世界第 ' + j.rank + ' 名。'; }
+                        if (j.onBoard === false) { msg += '（未進前 50 名）'; }
+                        showResult(result, msg);
+                        loadRank();
+                    } else {
+                        showResult(result, j && j.message ? ('成績未登錄：' + j.message) : '成績暫時無法上傳。');
+                    }
+                }).catch(function () {
+                    window.clearTimeout(guardTimer);
+                    if (stale()) { return; }
+                    releaseButton();
+                    showResult(result, '成績暫時無法上傳，請稍後再試。');
+                });
+            }
+
+
+            /* ===================== 暱稱（公開版）===================== */
+            // 只存在玩家自己的瀏覽器，伺服器只收到送出當下的那個字串
+            var NAME_KEY = 'elemental_storm_name';
+            function playerName() {
+                var el = document.getElementById('playerName');
+                var v = el && el.value ? el.value.trim() : '';
+                if (!v) { v = '路過的挑戰者'; }
+                try { window.localStorage.setItem(NAME_KEY, v); } catch (e) {}
+                return v.slice(0, 12);
+            }
+            (function initName() {
+                var el = document.getElementById('playerName');
+                if (!el) { return; }
+                try {
+                    var saved = window.localStorage.getItem(NAME_KEY);
+                    if (saved) { el.value = saved; }
+                } catch (e) {}
+            })();
+            /* ===================== 排行榜 ===================== */
+            function loadRank() {
+                elRank.innerHTML = '<div class="rank-empty">載入中…</div>';
+                fetch('elemental-storm/api.php?act=top', { method: 'GET' })
+                    .then(function (r) { return r.json(); })
+                    .then(function (j) {
+                        if (!j || !j.ok) { elRank.innerHTML = '<div class="rank-empty">目前無法載入排行榜</div>'; return; }
+                        renderRank(j.rows || []);
+                    })
+                    .catch(function () { elRank.innerHTML = '<div class="rank-empty">目前無法載入排行榜</div>'; });
+            }
+
+            function medal(rank) {
+                if (rank === 1) { return '🥇'; }
+                if (rank === 2) { return '🥈'; }
+                if (rank === 3) { return '🥉'; }
+                return rank;
+            }
+
+            function escapeHtml(s) {
+                return String(s === null || s === undefined ? '' : s)
+                    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            }
+
+            function renderRank(list) {
+                if (!list.length) {
+                    elRank.innerHTML = '<div class="rank-empty">還沒有人上榜，快來搶頭香！</div>';
+                    return;
+                }
+                var html = '<table class="rank"><thead><tr><th style="width:44px">名次</th><th class="name">玩家</th><th style="width:66px">分數</th></tr></thead><tbody>';
+                for (var i = 0; i < list.length; i++) {
+                    var row = list[i];
+                    var sub = [];
+                    if (row.unit) { sub.push(escapeHtml(row.unit)); }
+                    sub.push('擊破 ' + (row.kills || 0));
+                    sub.push('連擊 ' + (row.combo || 0));
+                    if (row.plays) { sub.push('玩過 ' + row.plays + ' 局'); }
+                    html += '<tr class="' + (row.me ? 'me' : '') + '" title="' + escapeHtml(row.played || '') + '">' +
+                        '<td class="rank-medal">' + medal(row.rank) + '</td>' +
+                        '<td class="name">' + escapeHtml(row.name) +
+                        '<span class="rank-sub">' + sub.join(' · ') + '</span></td>' +
+                        '<td class="rank-score">' + (row.score || 0) + '</td></tr>';
+                }
+                html += '</tbody></table>';
+                elRank.innerHTML = html;
+            }
+
+            loadRank();
+        })();
+    </script>
+</body>
+</html>

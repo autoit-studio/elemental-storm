@@ -1,0 +1,6 @@
+# 連線設定放在伺服器的 /etc/elemental-storm/config.php，絕不進 repo
+config.php
+config.local.php
+*.log
+.DS_Store
+node_modules/
